@@ -1,5 +1,7 @@
 import { prisma } from '../../config/db.js';
 import { env } from '../../config/env.js';
+import { storage } from '../../config/storage.js';
+import { logger } from '../../config/logger.js';
 import {
   generateOtp,
   hashOtp,
@@ -331,6 +333,52 @@ export async function updateProfile(userId, { username, displayName }) {
   return sanitizeUser(user);
 }
 
+export async function updateAvatar(userId, { avatarObjectKey, avatarIv }) {
+  ensureDb();
+  const existing = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { avatarObjectKey: true },
+  });
+
+  const user = await prisma.user.update({
+    where: { id: userId },
+    data: {
+      avatarObjectKey,
+      avatarIv: avatarIv ?? 'plain',
+    },
+  });
+
+  // Clean up previous avatar blob from storage so no orphan files remain
+  if (existing?.avatarObjectKey && existing.avatarObjectKey !== avatarObjectKey) {
+    storage.deleteObject(existing.avatarObjectKey).catch((err) => {
+      logger.warn({ err: err.message, key: existing.avatarObjectKey }, 'Old avatar delete failed');
+    });
+  }
+
+  return sanitizeUser(user);
+}
+
+export async function deleteAvatar(userId) {
+  ensureDb();
+  const existing = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { avatarObjectKey: true },
+  });
+
+  const user = await prisma.user.update({
+    where: { id: userId },
+    data: { avatarObjectKey: null, avatarIv: null },
+  });
+
+  if (existing?.avatarObjectKey) {
+    storage.deleteObject(existing.avatarObjectKey).catch((err) => {
+      logger.warn({ err: err.message, key: existing.avatarObjectKey }, 'Avatar delete failed');
+    });
+  }
+
+  return sanitizeUser(user);
+}
+
 export async function saveKeyBackup(userId, encryptedKeyBackup) {
   ensureDb();
   await prisma.user.update({
@@ -358,6 +406,8 @@ function sanitizeUser(user) {
     isEmailVerified: Boolean(user.isEmailVerified),
     username: user.username,
     displayName: user.displayName,
+    avatarObjectKey: user.avatarObjectKey ?? null,
+    avatarIv: user.avatarIv ?? null,
     isProfileComplete: user.isProfileComplete,
     hasKeyBackup: Boolean(user.encryptedKeyBackup),
     isOnline: user.isOnline,

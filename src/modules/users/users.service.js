@@ -66,3 +66,75 @@ export async function getUserByUsername(username) {
     createdAt: user.createdAt,
   };
 }
+
+export async function getUserSharedMedia(currentUserId, targetUserId, { type = 'ALL', cursor, limit = 20 }) {
+  const target = await prisma.user.findUnique({
+    where: { id: targetUserId },
+    select: {
+      id: true,
+      username: true,
+      displayName: true,
+      avatarObjectKey: true,
+      isOnline: true,
+      lastSeenAt: true,
+    },
+  });
+
+  if (!target) throw notFound('User not found');
+
+  // Find direct conversation between currentUser and targetUser
+  const conversation = await prisma.conversation.findFirst({
+    where: {
+      type: 'DIRECT',
+      AND: [
+        { members: { some: { userId: currentUserId } } },
+        { members: { some: { userId: targetUserId } } },
+      ],
+    },
+    select: { id: true },
+  });
+
+  if (!conversation) {
+    return {
+      user: target,
+      conversationId: null,
+      media: [],
+      nextCursor: null,
+      hasMore: false,
+    };
+  }
+
+  const allowedTypes = type === 'ALL' ? ['IMAGE', 'VIDEO', 'VOICE', 'FILE'] : [type];
+
+  const rows = await prisma.message.findMany({
+    where: {
+      conversationId: conversation.id,
+      isDeleted: false,
+      messageType: { in: allowedTypes },
+    },
+    take: limit + 1,
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      senderId: true,
+      messageType: true,
+      ciphertext: true,
+      iv: true,
+      senderEphKey: true,
+      createdAt: true,
+    },
+  });
+
+  const hasMore = rows.length > limit;
+  const items = hasMore ? rows.slice(0, limit) : rows;
+  const nextCursor = hasMore ? items[items.length - 1].id : null;
+
+  return {
+    user: target,
+    conversationId: conversation.id,
+    media: items,
+    nextCursor,
+    hasMore,
+  };
+}

@@ -10,6 +10,7 @@ import {
   forgotRequestOtpSchema,
   forgotResetPasswordSchema,
   updateProfileSchema,
+  updateAvatarSchema,
   saveKeyBackupSchema,
 } from './auth.schema.js';
 import * as authController from './auth.controller.js';
@@ -46,6 +47,13 @@ router.put(
   validate({ body: updateProfileSchema }),
   authController.updateProfile
 );
+router.put(
+  '/avatar',
+  requireAuth,
+  validate({ body: updateAvatarSchema }),
+  authController.updateAvatar
+);
+router.delete('/avatar', requireAuth, authController.deleteAvatar);
 router.post(
   '/email/request-otp',
   requireAuth,

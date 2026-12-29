@@ -7,7 +7,7 @@ export const openApiSpec = {
   openapi: '3.0.3',
   info: {
     title: 'DRC Secure Chat API',
-    version: '1.4.0',
+    version: '1.6.0',
     description:
       'Zero-Knowledge End-to-End Encrypted (E2EE) Chat, 24h Stories & Daily Snaps backend API. ' +
       'Messages, images, videos, stories, and snaps are encrypted client-side before upload.',
@@ -279,6 +279,35 @@ export const openApiSpec = {
         },
       },
     },
+    '/api/auth/avatar': {
+      put: {
+        tags: ['Auth'],
+        summary: 'Set or replace profile photo (deletes old avatar blob automatically)',
+        security: [{ bearerAuth: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['avatarObjectKey'],
+                properties: {
+                  avatarObjectKey: { type: 'string', example: 'avatar/00000000-0000-0000-0000-000000000000.enc' },
+                  avatarIv: { type: 'string', example: 'plain' },
+                },
+              },
+            },
+          },
+        },
+        responses: { 200: { description: 'Avatar saved; returns updated user' } },
+      },
+      delete: {
+        tags: ['Auth'],
+        summary: 'Remove profile photo & delete blob from storage',
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'Avatar removed; returns updated user' } },
+      },
+    },
     '/api/auth/key-backup': {
       get: {
         tags: ['Auth'],
@@ -322,6 +351,23 @@ export const openApiSpec = {
           { name: 'limit', in: 'query', schema: { type: 'integer', default: 15 } },
         ],
         responses: { 200: { description: 'Matching public users list' } },
+      },
+    },
+    '/api/users/{userId}/shared-media': {
+      get: {
+        tags: ['Users'],
+        summary: 'View peer public detail (username/avatar only) & paginated shared media',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'userId', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+          { name: 'type', in: 'query', schema: { type: 'string', enum: ['ALL', 'IMAGE', 'VIDEO', 'VOICE', 'FILE'], default: 'ALL' } },
+          { name: 'cursor', in: 'query', schema: { type: 'string', format: 'uuid' } },
+          { name: 'limit', in: 'query', schema: { type: 'integer', default: 20 } },
+        ],
+        responses: {
+          200: { description: 'Peer minimal info + paginated encrypted media messages' },
+          404: { description: 'User not found' },
+        },
       },
     },
     '/api/users/{username}': {

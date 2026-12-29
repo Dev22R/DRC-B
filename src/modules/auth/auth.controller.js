@@ -102,6 +102,16 @@ export async function updateProfile(req, res) {
   res.json({ success: true, data: { user } });
 }
 
+export async function updateAvatar(req, res) {
+  const user = await authService.updateAvatar(req.user.id, req.body);
+  res.json({ success: true, data: { user } });
+}
+
+export async function deleteAvatar(req, res) {
+  const user = await authService.deleteAvatar(req.user.id);
+  res.json({ success: true, data: { user } });
+}
+
 export async function saveKeyBackup(req, res) {
   const result = await authService.saveKeyBackup(
     req.user.id,

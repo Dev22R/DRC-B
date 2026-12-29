@@ -69,3 +69,11 @@ export const saveKeyBackupSchema = z.object({
     .min(20, 'Encrypted key backup payload is required')
     .max(65536, 'Encrypted key backup is too large'),
 });
+
+export const updateAvatarSchema = z.object({
+  avatarObjectKey: z
+    .string()
+    .trim()
+    .regex(/^avatar\/[a-zA-Z0-9_-]+\.enc$/, 'Avatar objectKey must start with avatar/ and end with .enc'),
+  avatarIv: z.string().trim().min(1).max(256).default('plain'),
+});
