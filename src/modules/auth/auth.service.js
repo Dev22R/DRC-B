@@ -1,7 +1,15 @@
 import { prisma } from '../../config/db.js';
 import { env } from '../../config/env.js';
-import { generateOtp, hashOtp, hashToken, safeEqualHex } from '../../utils/crypto.js';
-import { badRequest, tooManyRequests, unauthorized, AppError } from '../../utils/errors.js';
+import {
+  generateOtp,
+  hashOtp,
+  hashToken,
+  safeEqualHex,
+  hashPassword,
+  verifyPassword,
+  normalizePhone,
+} from '../../utils/crypto.js';
+import { badRequest, tooManyRequests, unauthorized, notFound, AppError } from '../../utils/errors.js';
 import {
   signAccessToken,
   signRefreshToken,
@@ -22,98 +30,12 @@ function ensureDb() {
   }
 }
 
-export async function requestOtp(email) {
-  ensureDb();
-
-  // Enforce 60-second resend cooldown per email
-  const latest = await prisma.emailOtp.findFirst({
-    where: { email },
-    orderBy: { createdAt: 'desc' },
-  });
-
-  if (latest && Date.now() - latest.createdAt.getTime() < OTP_COOLDOWN_MS) {
-    const waitSec = Math.ceil(
-      (OTP_COOLDOWN_MS - (Date.now() - latest.createdAt.getTime())) / 1000
-    );
-    throw tooManyRequests(`Please wait ${waitSec}s before requesting a new OTP.`);
-  }
-
-  const otp = generateOtp();
-  const otpHash = hashOtp(email, otp);
-  const expiresAt = new Date(Date.now() + env.OTP_EXPIRES_MINUTES * 60 * 1000);
-
-  // Invalidate any previous unconsumed OTPs for this email
-  await prisma.$transaction([
-    prisma.emailOtp.updateMany({
-      where: { email, consumedAt: null },
-      data: { consumedAt: new Date() },
-    }),
-    prisma.emailOtp.create({
-      data: { email, otpHash, expiresAt },
-    }),
-  ]);
-
-  await sendOtpEmail(email, otp);
-
-  return {
-    message: 'OTP sent successfully',
-    expiresInSeconds: env.OTP_EXPIRES_MINUTES * 60,
-  };
-}
-
-export async function verifyOtp(email, otp, meta = {}) {
-  ensureDb();
-
-  const record = await prisma.emailOtp.findFirst({
-    where: { email, consumedAt: null },
-    orderBy: { createdAt: 'desc' },
-  });
-
-  if (!record) {
-    throw badRequest('No active OTP found for this email. Please request a new one.');
-  }
-
-  if (record.expiresAt.getTime() < Date.now()) {
-    throw badRequest('OTP has expired. Please request a new one.');
-  }
-
-  if (record.attempts >= record.maxAttempts) {
-    throw tooManyRequests('Maximum OTP attempts exceeded. Please request a new OTP.');
-  }
-
-  const expectedHash = hashOtp(email, otp);
-  const isValid = safeEqualHex(record.otpHash, expectedHash);
-
-  if (!isValid) {
-    await prisma.emailOtp.update({
-      where: { id: record.id },
-      data: { attempts: { increment: 1 } },
-    });
-    const remaining = record.maxAttempts - (record.attempts + 1);
-    throw badRequest(`Invalid OTP. ${remaining} attempt(s) remaining.`);
-  }
-
-  // Mark OTP consumed so it cannot be reused
-  await prisma.emailOtp.update({
-    where: { id: record.id },
-    data: { consumedAt: new Date() },
-  });
-
-  // Find or create user
-  let user = await prisma.user.findUnique({ where: { email } });
-  let isNewUser = false;
-
-  if (!user) {
-    isNewUser = true;
-    user = await prisma.user.create({
-      data: { email },
-    });
-  }
-
+async function issueSessionTokens(user, meta = {}) {
   const accessToken = signAccessToken({
     sub: user.id,
-    email: user.email,
-    username: user.username,
+    email: user.email ?? null,
+    phone: user.phone ?? null,
+    username: user.username ?? null,
   });
 
   const refreshToken = signRefreshToken({ sub: user.id });
@@ -127,13 +49,211 @@ export async function verifyOtp(email, otp, meta = {}) {
     },
   });
 
+  return { accessToken, refreshToken };
+}
+
+async function sendEmailCodeInternal(email) {
+  const latest = await prisma.emailOtp.findFirst({
+    where: { email },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  if (latest && Date.now() - latest.createdAt.getTime() < OTP_COOLDOWN_MS) {
+    const waitSec = Math.ceil(
+      (OTP_COOLDOWN_MS - (Date.now() - latest.createdAt.getTime())) / 1000
+    );
+    throw tooManyRequests(`Please wait ${waitSec}s before requesting a new code.`);
+  }
+
+  const otp = generateOtp();
+  const otpHash = hashOtp(email, otp);
+  const expiresAt = new Date(Date.now() + env.OTP_EXPIRES_MINUTES * 60 * 1000);
+
+  await prisma.$transaction([
+    prisma.emailOtp.updateMany({
+      where: { email, consumedAt: null },
+      data: { consumedAt: new Date() },
+    }),
+    prisma.emailOtp.create({
+      data: { email, otpHash, expiresAt },
+    }),
+  ]);
+
+  await sendOtpEmail(email, otp);
+
+  return {
+    message: 'Verification code sent to your email',
+    expiresInSeconds: env.OTP_EXPIRES_MINUTES * 60,
+  };
+}
+
+async function consumeEmailCodeInternal(email, otp) {
+  const record = await prisma.emailOtp.findFirst({
+    where: { email, consumedAt: null },
+    orderBy: { createdAt: 'desc' },
+  });
+
+  if (!record) {
+    throw badRequest('No active code found for this email. Please request a new one.');
+  }
+
+  if (record.expiresAt.getTime() < Date.now()) {
+    throw badRequest('Code has expired. Please request a new one.');
+  }
+
+  if (record.attempts >= record.maxAttempts) {
+    throw tooManyRequests('Too many wrong attempts. Please request a new code.');
+  }
+
+  const expectedHash = hashOtp(email, otp);
+  if (!safeEqualHex(record.otpHash, expectedHash)) {
+    await prisma.emailOtp.update({
+      where: { id: record.id },
+      data: { attempts: { increment: 1 } },
+    });
+    const remaining = record.maxAttempts - (record.attempts + 1);
+    throw badRequest(`Wrong code. ${remaining} attempt(s) left.`);
+  }
+
+  await prisma.emailOtp.update({
+    where: { id: record.id },
+    data: { consumedAt: new Date() },
+  });
+}
+
+// ── 1. MOBILE NUMBER + PASSWORD REGISTER / LOGIN ────────────────────────
+
+export async function registerWithPhone(rawPhone, password, meta = {}) {
+  ensureDb();
+  const phone = normalizePhone(rawPhone);
+  if (phone.length < 10) throw badRequest('Enter a valid mobile number');
+
+  const existing = await prisma.user.findUnique({ where: { phone } });
+  if (existing) {
+    throw new AppError('This mobile number is already registered. Please log in.', 409, 'PHONE_TAKEN');
+  }
+
+  const user = await prisma.user.create({
+    data: {
+      phone,
+      passwordHash: hashPassword(password),
+    },
+  });
+
+  const { accessToken, refreshToken } = await issueSessionTokens(user, meta);
   return {
     accessToken,
     refreshToken,
-    isNewUser,
+    isNewUser: true,
     user: sanitizeUser(user),
   };
 }
+
+export async function loginWithPhone(rawPhone, password, meta = {}) {
+  ensureDb();
+  const phone = normalizePhone(rawPhone);
+
+  const user = await prisma.user.findUnique({ where: { phone } });
+  if (!user || !user.passwordHash) {
+    throw unauthorized('Invalid mobile number or password');
+  }
+
+  if (!verifyPassword(password, user.passwordHash)) {
+    throw unauthorized('Invalid mobile number or password');
+  }
+
+  const { accessToken, refreshToken } = await issueSessionTokens(user, meta);
+  return {
+    accessToken,
+    refreshToken,
+    isNewUser: false,
+    user: sanitizeUser(user),
+  };
+}
+
+// ── 2. PROFILE EMAIL VERIFICATION (OTP) ─────────────────────────────────
+
+export async function requestEmailVerificationOtp(userId, email) {
+  ensureDb();
+  const taken = await prisma.user.findFirst({
+    where: { email, isEmailVerified: true, id: { not: userId } },
+    select: { id: true },
+  });
+  if (taken) {
+    throw new AppError('This email is already verified by another account', 409, 'EMAIL_TAKEN');
+  }
+
+  return sendEmailCodeInternal(email);
+}
+
+export async function verifyEmailVerificationOtp(userId, email, otp) {
+  ensureDb();
+  const taken = await prisma.user.findFirst({
+    where: { email, isEmailVerified: true, id: { not: userId } },
+    select: { id: true },
+  });
+  if (taken) {
+    throw new AppError('This email is already verified by another account', 409, 'EMAIL_TAKEN');
+  }
+
+  await consumeEmailCodeInternal(email, otp);
+
+  const user = await prisma.user.update({
+    where: { id: userId },
+    data: {
+      email,
+      isEmailVerified: true,
+    },
+  });
+
+  return sanitizeUser(user);
+}
+
+// ── 3. FORGOT PASSWORD (VERIFIED EMAIL OTP) ─────────────────────────────
+
+export async function requestForgotPasswordOtp(email) {
+  ensureDb();
+  const user = await prisma.user.findFirst({
+    where: { email, isEmailVerified: true },
+    select: { id: true },
+  });
+
+  if (!user) {
+    throw notFound('No verified account found with this email');
+  }
+
+  return sendEmailCodeInternal(email);
+}
+
+export async function resetPasswordWithEmailOtp(email, otp, newPassword) {
+  ensureDb();
+  const user = await prisma.user.findFirst({
+    where: { email, isEmailVerified: true },
+    select: { id: true },
+  });
+
+  if (!user) {
+    throw notFound('No verified account found with this email');
+  }
+
+  await consumeEmailCodeInternal(email, otp);
+
+  await prisma.$transaction([
+    prisma.user.update({
+      where: { id: user.id },
+      data: { passwordHash: hashPassword(newPassword) },
+    }),
+    // Security: revoke all existing sessions after password reset
+    prisma.refreshToken.updateMany({
+      where: { userId: user.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    }),
+  ]);
+
+  return { message: 'Password updated successfully. Please log in with your new password.' };
+}
+
+// ── 4. SESSION, PROFILE & KEY BACKUP ────────────────────────────────────
 
 export async function refreshSession(rawRefreshToken, meta = {}) {
   ensureDb();
@@ -162,32 +282,16 @@ export async function refreshSession(rawRefreshToken, meta = {}) {
     throw unauthorized('Token subject mismatch');
   }
 
-  // Rotate refresh token
   await prisma.refreshToken.update({
     where: { id: stored.id },
     data: { revokedAt: new Date() },
   });
 
-  const newRefreshToken = signRefreshToken({ sub: stored.user.id });
-  await prisma.refreshToken.create({
-    data: {
-      userId: stored.user.id,
-      tokenHash: hashToken(newRefreshToken),
-      userAgent: meta.userAgent ?? null,
-      ipAddress: meta.ipAddress ?? null,
-      expiresAt: new Date(Date.now() + REFRESH_TTL_MS),
-    },
-  });
-
-  const accessToken = signAccessToken({
-    sub: stored.user.id,
-    email: stored.user.email,
-    username: stored.user.username,
-  });
+  const { accessToken, refreshToken } = await issueSessionTokens(stored.user, meta);
 
   return {
     accessToken,
-    refreshToken: newRefreshToken,
+    refreshToken,
     user: sanitizeUser(stored.user),
   };
 }
@@ -249,7 +353,9 @@ export async function getKeyBackup(userId) {
 function sanitizeUser(user) {
   return {
     id: user.id,
-    email: user.email,
+    phone: user.phone ?? null,
+    email: user.email ?? null,
+    isEmailVerified: Boolean(user.isEmailVerified),
     username: user.username,
     displayName: user.displayName,
     isProfileComplete: user.isProfileComplete,

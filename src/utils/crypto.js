@@ -31,3 +31,28 @@ export function hashToken(token) {
 export function generateObjectKey(prefix = 'media') {
   return `${prefix}/${crypto.randomUUID()}.enc`;
 }
+
+/** Hash password using Node built-in scrypt with 16-byte random salt. */
+export function hashPassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const derived = crypto.scryptSync(password, salt, 64).toString('hex');
+  return `${salt}:${derived}`;
+}
+
+/** Constant-time password verification against stored `salt:hash`. */
+export function verifyPassword(password, storedHash) {
+  if (!storedHash || !storedHash.includes(':')) return false;
+  const [salt, keyHex] = storedHash.split(':');
+  const derived = crypto.scryptSync(password, salt, 64);
+  const keyBuf = Buffer.from(keyHex, 'hex');
+  if (derived.length !== keyBuf.length) return false;
+  return crypto.timingSafeEqual(derived, keyBuf);
+}
+
+/** Normalize mobile number (keep digits only; strip spaces, dashes, country formatting). */
+export function normalizePhone(raw) {
+  const digits = String(raw || '').replace(/\D/g, '');
+  return digits.length > 10 && digits.startsWith('91') && digits.length === 12
+    ? digits.slice(2)
+    : digits;
+}

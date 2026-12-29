@@ -13,7 +13,10 @@ datasource db {
 
 model User {
   id                 String    @id @default(uuid())
-  email              String    @unique
+  phone              String?   @unique
+  passwordHash       String?
+  email              String?   @unique
+  isEmailVerified    Boolean   @default(false)
   username           String?   @unique
   displayName        String?
   avatarObjectKey    String?
@@ -38,6 +41,7 @@ model User {
   streaksAsA         Streak[]             @relation("StreakUserA")
   streaksAsB         Streak[]             @relation("StreakUserB")
 
+  @@index([phone])
   @@index([email])
   @@index([username])
 }

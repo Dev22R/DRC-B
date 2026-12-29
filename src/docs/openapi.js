@@ -7,7 +7,7 @@ export const openApiSpec = {
   openapi: '3.0.3',
   info: {
     title: 'DRC Secure Chat API',
-    version: '1.3.0',
+    version: '1.4.0',
     description:
       'Zero-Knowledge End-to-End Encrypted (E2EE) Chat, 24h Stories & Daily Snaps backend API. ' +
       'Messages, images, videos, stories, and snaps are encrypted client-side before upload.',
@@ -20,7 +20,7 @@ export const openApiSpec = {
   ],
   tags: [
     { name: 'System', description: 'Health and server status' },
-    { name: 'Auth', description: 'Passwordless Email + OTP authentication & session management' },
+    { name: 'Auth', description: 'Mobile number + password auth, profile email verification & forgot password' },
     { name: 'Users', description: 'User discovery & public profiles' },
     { name: 'Keys', description: 'E2EE public key bundles & one-time prekeys (X3DH-style)' },
     { name: 'Conversations', description: 'Encrypted 1-to-1 chats, messages & read receipts' },
@@ -85,10 +85,61 @@ export const openApiSpec = {
     },
 
     // ── AUTH ─────────────────────────────────────────────────
-    '/api/auth/request-otp': {
+    '/api/auth/register': {
       post: {
         tags: ['Auth'],
-        summary: 'Request a 6-digit Email OTP',
+        summary: 'Register new account with mobile number & password',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['phone', 'password'],
+                properties: {
+                  phone: { type: 'string', example: '9876543210' },
+                  password: { type: 'string', example: 'secret123' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          201: { description: 'Account created; returns accessToken, refreshToken & user' },
+          409: { description: 'Mobile number already registered' },
+        },
+      },
+    },
+    '/api/auth/login': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Log in with mobile number & password',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['phone', 'password'],
+                properties: {
+                  phone: { type: 'string', example: '9876543210' },
+                  password: { type: 'string', example: 'secret123' },
+                },
+              },
+            },
+          },
+        },
+        responses: {
+          200: { description: 'Authenticated; returns accessToken, refreshToken & user' },
+          401: { description: 'Invalid mobile number or password' },
+        },
+      },
+    },
+    '/api/auth/email/request-otp': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Send 6-digit verification code to email (inside Profile)',
+        security: [{ bearerAuth: [] }],
         requestBody: {
           required: true,
           content: {
@@ -96,23 +147,19 @@ export const openApiSpec = {
               schema: {
                 type: 'object',
                 required: ['email'],
-                properties: {
-                  email: { type: 'string', format: 'email', example: 'alice@example.com' },
-                },
+                properties: { email: { type: 'string', format: 'email', example: 'alice@example.com' } },
               },
             },
           },
         },
-        responses: {
-          200: { description: 'OTP sent successfully' },
-          429: { description: 'Cooldown or rate limit exceeded' },
-        },
+        responses: { 200: { description: 'Verification code sent to email' } },
       },
     },
-    '/api/auth/verify-otp': {
+    '/api/auth/email/verify-otp': {
       post: {
         tags: ['Auth'],
-        summary: 'Verify Email OTP & login / register',
+        summary: 'Verify email with 6-digit code & mark isEmailVerified=true',
+        security: [{ bearerAuth: [] }],
         requestBody: {
           required: true,
           content: {
@@ -128,10 +175,52 @@ export const openApiSpec = {
             },
           },
         },
-        responses: {
-          200: { description: 'Authenticated; returns accessToken and sets refresh cookie' },
-          400: { description: 'Invalid or expired OTP' },
+        responses: { 200: { description: 'Email verified successfully' } },
+      },
+    },
+    '/api/auth/forgot-password/request-otp': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Send password reset code to a verified account email',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['email'],
+                properties: { email: { type: 'string', format: 'email', example: 'alice@example.com' } },
+              },
+            },
+          },
         },
+        responses: {
+          200: { description: 'Reset code sent' },
+          404: { description: 'No verified account found with this email' },
+        },
+      },
+    },
+    '/api/auth/forgot-password/reset': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Verify reset code & set new password (revokes old sessions)',
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['email', 'otp', 'newPassword'],
+                properties: {
+                  email: { type: 'string', format: 'email', example: 'alice@example.com' },
+                  otp: { type: 'string', example: '123456' },
+                  newPassword: { type: 'string', example: 'newsecret123' },
+                },
+              },
+            },
+          },
+        },
+        responses: { 200: { description: 'Password reset successfully' } },
       },
     },
     '/api/auth/refresh': {

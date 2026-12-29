@@ -3,8 +3,12 @@ import { validate } from '../../middlewares/validate.js';
 import { requireAuth } from '../../middlewares/auth.js';
 import { otpRequestLimiter, otpVerifyLimiter } from '../../middlewares/rateLimit.js';
 import {
-  requestOtpSchema,
-  verifyOtpSchema,
+  registerSchema,
+  loginSchema,
+  requestEmailOtpSchema,
+  verifyEmailOtpSchema,
+  forgotRequestOtpSchema,
+  forgotResetPasswordSchema,
   updateProfileSchema,
   saveKeyBackupSchema,
 } from './auth.schema.js';
@@ -12,23 +16,29 @@ import * as authController from './auth.controller.js';
 
 const router = Router();
 
-router.post(
-  '/request-otp',
-  otpRequestLimiter,
-  validate({ body: requestOtpSchema }),
-  authController.requestOtp
-);
+// Mobile Number + Password Auth
+router.post('/register', otpVerifyLimiter, validate({ body: registerSchema }), authController.register);
+router.post('/login', otpVerifyLimiter, validate({ body: loginSchema }), authController.login);
 
-router.post(
-  '/verify-otp',
-  otpVerifyLimiter,
-  validate({ body: verifyOtpSchema }),
-  authController.verifyOtp
-);
-
+// Session
 router.post('/refresh', authController.refresh);
 router.post('/logout', authController.logout);
 
+// Forgot Password via Verified Email OTP
+router.post(
+  '/forgot-password/request-otp',
+  otpRequestLimiter,
+  validate({ body: forgotRequestOtpSchema }),
+  authController.forgotRequestOtp
+);
+router.post(
+  '/forgot-password/reset',
+  otpVerifyLimiter,
+  validate({ body: forgotResetPasswordSchema }),
+  authController.forgotResetPassword
+);
+
+// Authenticated Profile & Email Verification
 router.get('/me', requireAuth, authController.me);
 router.put(
   '/profile',
@@ -36,6 +46,22 @@ router.put(
   validate({ body: updateProfileSchema }),
   authController.updateProfile
 );
+router.post(
+  '/email/request-otp',
+  requireAuth,
+  otpRequestLimiter,
+  validate({ body: requestEmailOtpSchema }),
+  authController.requestEmailOtp
+);
+router.post(
+  '/email/verify-otp',
+  requireAuth,
+  otpVerifyLimiter,
+  validate({ body: verifyEmailOtpSchema }),
+  authController.verifyEmailOtp
+);
+
+// Zero-knowledge Key Backup
 router.get('/key-backup', requireAuth, authController.getKeyBackup);
 router.put(
   '/key-backup',

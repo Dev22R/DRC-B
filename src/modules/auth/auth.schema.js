@@ -1,15 +1,51 @@
 import { z } from 'zod';
 
-export const requestOtpSchema = z.object({
-  email: z.string().trim().toLowerCase().email('Please provide a valid email address'),
+const phoneSchema = z
+  .string()
+  .trim()
+  .min(10, 'Enter a valid mobile number')
+  .max(16, 'Enter a valid mobile number')
+  .refine((v) => v.replace(/\D/g, '').length >= 10, 'Mobile number must have at least 10 digits');
+
+const passwordSchema = z
+  .string()
+  .min(6, 'Password must be at least 6 characters')
+  .max(128, 'Password is too long');
+
+const emailSchema = z.string().trim().toLowerCase().email('Please provide a valid email address');
+
+const otpSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, 'Code must be 6 digits');
+
+export const registerSchema = z.object({
+  phone: phoneSchema,
+  password: passwordSchema,
 });
 
-export const verifyOtpSchema = z.object({
-  email: z.string().trim().toLowerCase().email('Please provide a valid email address'),
-  otp: z
-    .string()
-    .trim()
-    .regex(/^\d{6}$/, 'OTP must be a 6-digit numeric code'),
+export const loginSchema = z.object({
+  phone: phoneSchema,
+  password: z.string().min(1, 'Password is required'),
+});
+
+export const requestEmailOtpSchema = z.object({
+  email: emailSchema,
+});
+
+export const verifyEmailOtpSchema = z.object({
+  email: emailSchema,
+  otp: otpSchema,
+});
+
+export const forgotRequestOtpSchema = z.object({
+  email: emailSchema,
+});
+
+export const forgotResetPasswordSchema = z.object({
+  email: emailSchema,
+  otp: otpSchema,
+  newPassword: passwordSchema,
 });
 
 export const updateProfileSchema = z.object({
