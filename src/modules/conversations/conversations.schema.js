@@ -22,3 +22,7 @@ export const sendMessageSchema = z.object({
   senderEphKey: z.string().max(2048).optional(),
   expiresAt: z.string().datetime().optional(),
 });
+
+export const updateThemeSchema = z.object({
+  themeKey: z.enum(['blush', 'lavender', 'peach', 'mint', 'starry']),
+});

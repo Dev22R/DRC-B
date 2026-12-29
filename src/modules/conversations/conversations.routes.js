@@ -7,6 +7,7 @@ import {
   conversationIdParamSchema,
   messagesQuerySchema,
   sendMessageSchema,
+  updateThemeSchema,
 } from './conversations.schema.js';
 import * as convService from './conversations.service.js';
 
@@ -118,6 +119,38 @@ router.delete(
     res.json({
       success: true,
       data: { deleted: true, messageId: result.messageId },
+    });
+  }
+);
+
+router.patch(
+  '/:id/theme',
+  validate({ params: conversationIdParamSchema, body: updateThemeSchema }),
+  async (req, res) => {
+    const result = await convService.updateConversationTheme(
+      req.validatedParams.id,
+      req.user.id,
+      req.body.themeKey
+    );
+
+    // Sync theme change live on BOTH users' screens via Socket.IO
+    const io = getIO();
+    if (io) {
+      for (const uid of result.memberIds) {
+        io.to(`user:${uid}`).emit('conversation:theme', {
+          conversationId: result.conversationId,
+          themeKey: result.themeKey,
+          changedBy: req.user.id,
+        });
+      }
+    }
+
+    res.json({
+      success: true,
+      data: {
+        conversationId: result.conversationId,
+        themeKey: result.themeKey,
+      },
     });
   }
 );

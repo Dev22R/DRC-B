@@ -60,6 +60,7 @@ export async function listConversations(userId) {
         id: conv.id,
         type: conv.type,
         groupName: conv.groupName,
+        themeKey: conv.themeKey || 'blush',
         updatedAt: conv.updatedAt,
         unreadCount,
         peers,
@@ -274,6 +275,27 @@ export async function deleteMessage(conversationId, messageId, userId) {
     deleted: true,
     conversationId,
     messageId,
+    memberIds: members.map((m) => m.userId),
+  };
+}
+
+export async function updateConversationTheme(conversationId, userId, themeKey) {
+  await assertConversationMember(conversationId, userId);
+
+  const conv = await prisma.conversation.update({
+    where: { id: conversationId },
+    data: { themeKey },
+    select: { id: true, themeKey: true },
+  });
+
+  const members = await prisma.conversationMember.findMany({
+    where: { conversationId },
+    select: { userId: true },
+  });
+
+  return {
+    conversationId: conv.id,
+    themeKey: conv.themeKey,
     memberIds: members.map((m) => m.userId),
   };
 }

@@ -7,7 +7,7 @@ export const openApiSpec = {
   openapi: '3.0.3',
   info: {
     title: 'DRC Secure Chat API',
-    version: '1.6.0',
+    version: '1.7.0',
     description:
       'Zero-Knowledge End-to-End Encrypted (E2EE) Chat, 24h Stories & Daily Snaps backend API. ' +
       'Messages, images, videos, stories, and snaps are encrypted client-side before upload.',
@@ -526,6 +526,31 @@ export const openApiSpec = {
           },
         },
         responses: { 201: { description: 'Encrypted message stored and relayed' } },
+      },
+    },
+    '/api/conversations/{id}/theme': {
+      patch: {
+        tags: ['Conversations'],
+        summary: 'Change shared chat wallpaper/theme for both users (syncs live via Socket.IO)',
+        security: [{ bearerAuth: [] }],
+        parameters: [
+          { name: 'id', in: 'path', required: true, schema: { type: 'string', format: 'uuid' } },
+        ],
+        requestBody: {
+          required: true,
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                required: ['themeKey'],
+                properties: {
+                  themeKey: { type: 'string', enum: ['blush', 'lavender', 'peach', 'mint', 'starry'] },
+                },
+              },
+            },
+          },
+        },
+        responses: { 200: { description: 'Theme updated & broadcast to both participants' } },
       },
     },
     '/api/conversations/{id}/read': {
