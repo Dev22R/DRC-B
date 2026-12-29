@@ -1,7 +1,8 @@
 import { Router } from 'express';
 import { requireAuth } from '../../middlewares/auth.js';
 import { validate } from '../../middlewares/validate.js';
-import { getIO } from '../../sockets/index.js';
+import { getIO, isUserOnline } from '../../sockets/index.js';
+import { sendNewMessagePush } from '../../config/push.js';
 import {
   createDirectSchema,
   conversationIdParamSchema,
@@ -57,6 +58,15 @@ router.post(
       for (const uid of memberIds) {
         io.to(`user:${uid}`).emit('message:new', message);
       }
+    }
+
+    const offlineRecipients = memberIds.filter((uid) => uid !== req.user.id && !isUserOnline(uid));
+    if (offlineRecipients.length > 0) {
+      sendNewMessagePush({
+        conversationId: req.validatedParams.id,
+        senderId: req.user.id,
+        recipientIds: offlineRecipients,
+      });
     }
 
     res.status(201).json({ success: true, data: { message } });

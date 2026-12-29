@@ -49,6 +49,11 @@ const envSchema = z.object({
   R2_SECRET_ACCESS_KEY: z.string().optional().default(''),
   R2_BUCKET_NAME: z.string().default('drc-encrypted-media'),
   PRESIGN_EXPIRES_SECONDS: z.coerce.number().int().min(15).max(600).default(60),
+
+  // Web Push (VAPID)
+  VAPID_PUBLIC_KEY: z.string().optional().default(''),
+  VAPID_PRIVATE_KEY: z.string().optional().default(''),
+  VAPID_SUBJECT: z.string().default('mailto:love-space@example.com'),
 });
 
 const parsed = envSchema.safeParse(process.env);

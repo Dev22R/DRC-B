@@ -2,6 +2,7 @@ import { Server } from 'socket.io';
 import { prisma } from '../config/db.js';
 import { env, allowedOrigins, isProd } from '../config/env.js';
 import { logger } from '../config/logger.js';
+import { sendNewMessagePush } from '../config/push.js';
 import { verifyAccessToken } from '../utils/jwt.js';
 import {
   assertConversationMember,
@@ -172,6 +173,16 @@ export function initSocket(httpServer) {
 
         for (const uid of memberIds) {
           io.to(`user:${uid}`).emit('message:new', message);
+        }
+
+        // Background push for offline recipients (sender name + live unseen count only!)
+        const offlineRecipients = memberIds.filter((uid) => uid !== userId && !onlineUsers.has(uid));
+        if (offlineRecipients.length > 0) {
+          sendNewMessagePush({
+            conversationId,
+            senderId: userId,
+            recipientIds: offlineRecipients,
+          });
         }
 
         return ack?.({ ok: true, message });

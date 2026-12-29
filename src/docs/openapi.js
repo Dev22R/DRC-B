@@ -7,7 +7,7 @@ export const openApiSpec = {
   openapi: '3.0.3',
   info: {
     title: 'DRC Secure Chat API',
-    version: '1.7.0',
+    version: '1.8.0',
     description:
       'Zero-Knowledge End-to-End Encrypted (E2EE) Chat, 24h Stories & Daily Snaps backend API. ' +
       'Messages, images, videos, stories, and snaps are encrypted client-side before upload.',
@@ -27,6 +27,7 @@ export const openApiSpec = {
     { name: 'Media', description: 'Presigned URLs for zero-knowledge .enc media blobs' },
     { name: 'Stories', description: '24-hour E2EE Stories / Status with viewer wrapped keys' },
     { name: 'Snaps', description: 'Daily view-once / timed encrypted snaps & streak engine' },
+    { name: 'Push', description: 'Background Web Push notifications (VAPID) with unseen count' },
   ],
   components: {
     securitySchemes: {
@@ -804,6 +805,31 @@ export const openApiSpec = {
         summary: 'Get active friend streaks with expiry warning flag',
         security: [{ bearerAuth: [] }],
         responses: { 200: { description: 'Active streaks list' } },
+      },
+    },
+
+    // ── WEB PUSH NOTIFICATIONS ───────────────────────────────
+    '/api/push/vapid-key': {
+      get: {
+        tags: ['Push'],
+        summary: 'Get public VAPID key for browser push subscription',
+        responses: { 200: { description: 'Returns enabled flag & publicKey' } },
+      },
+    },
+    '/api/push/subscribe': {
+      post: {
+        tags: ['Push'],
+        summary: 'Save Web Push subscription for current user device',
+        security: [{ bearerAuth: [] }],
+        responses: { 201: { description: 'Subscribed successfully' } },
+      },
+    },
+    '/api/push/unsubscribe': {
+      post: {
+        tags: ['Push'],
+        summary: 'Remove Web Push subscription',
+        security: [{ bearerAuth: [] }],
+        responses: { 200: { description: 'Unsubscribed successfully' } },
       },
     },
   },

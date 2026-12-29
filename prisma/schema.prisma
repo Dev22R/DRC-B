@@ -40,6 +40,7 @@ model User {
   receivedSnaps      Snap[]               @relation("ReceivedSnaps")
   streaksAsA         Streak[]             @relation("StreakUserA")
   streaksAsB         Streak[]             @relation("StreakUserB")
+  pushSubscriptions  PushSubscription[]
 
   @@index([phone])
   @@index([email])
@@ -289,4 +290,21 @@ model Streak {
   @@unique([userAId, userBId])
   @@index([userAId])
   @@index([userBId])
+}
+
+// ============================================================
+// WEB PUSH SUBSCRIPTIONS (Background Notifications)
+// ============================================================
+
+model PushSubscription {
+  id        String   @id @default(uuid())
+  userId    String
+  endpoint  String   @unique @db.Text
+  p256dh    String
+  auth      String
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
 }

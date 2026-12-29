@@ -19,6 +19,7 @@ import mediaRoutes from './modules/media/media.routes.js';
 import storiesRoutes from './modules/stories/stories.routes.js';
 import snapsRoutes from './modules/snaps/snaps.routes.js';
 import streaksRoutes from './modules/streaks.routes.js';
+import pushRoutes from './modules/push/push.routes.js';
 
 const app = express();
 
@@ -100,6 +101,7 @@ app.use('/api/media', mediaRoutes);
 app.use('/api/stories', storiesRoutes);
 app.use('/api/snaps', snapsRoutes);
 app.use('/api/streaks', streaksRoutes);
+app.use('/api/push', pushRoutes);
 
 // 404 & global error handler
 app.use(notFoundHandler);
