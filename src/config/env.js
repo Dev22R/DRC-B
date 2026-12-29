@@ -17,7 +17,8 @@ const envSchema = z.object({
   OTP_SECRET: z.string().min(16, 'OTP_SECRET must be at least 16 chars'),
   OTP_EXPIRES_MINUTES: z.coerce.number().int().min(1).max(30).default(5),
 
-  EMAIL_PROVIDER: z.enum(['console', 'resend', 'smtp']).default('console'),
+  EMAIL_PROVIDER: z.enum(['console', 'resend', 'smtp', 'brevo']).default('console'),
+  BREVO_API_KEY: z.string().optional().default(''),
   EMAIL_FROM: z.string().default('DRC Secure Chat <noreply@localhost>'),
   MAIL_FROM: z.string().optional().default(''),
   ADMIN_NOTIFY_EMAIL: z.string().optional().default(''),

@@ -70,6 +70,38 @@ export async function sendOtpEmail(email, otp) {
     return;
   }
 
+  if (env.EMAIL_PROVIDER === 'brevo') {
+    if (!env.BREVO_API_KEY) {
+      throw new Error('BREVO_API_KEY is missing in environment variables');
+    }
+    const sender = getSenderAddress();
+    const senderObj = typeof sender === 'string' ? { email: sender } : { name: sender.name, email: sender.address };
+    const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+      method: 'POST',
+      headers: {
+        'accept': 'application/json',
+        'content-type': 'application/json',
+        'api-key': env.BREVO_API_KEY,
+      },
+      body: JSON.stringify({
+        sender: senderObj,
+        to: [{ email }],
+        subject,
+        htmlContent: html,
+        textContent: text,
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`Brevo API failed (${res.status}): ${errText}`);
+    }
+
+    const data = await res.json().catch(() => ({}));
+    logger.info({ provider: 'brevo-api', messageId: data.messageId }, 'Brevo API OTP email sent');
+    return;
+  }
+
   if (env.EMAIL_PROVIDER === 'resend') {
     const { error } = await getResend().emails.send({
       from: getSenderAddress(),
