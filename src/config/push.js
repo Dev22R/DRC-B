@@ -1,4 +1,4 @@
-import webpush from 'web-push';
+import * as webpush from 'web-push';
 import { prisma } from './db.js';
 import { env } from './env.js';
 import { logger } from './logger.js';
