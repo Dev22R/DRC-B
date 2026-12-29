@@ -1,0 +1,125 @@
+import { Router } from 'express';
+import { requireAuth } from '../../middlewares/auth.js';
+import { validate } from '../../middlewares/validate.js';
+import { getIO } from '../../sockets/index.js';
+import {
+  createDirectSchema,
+  conversationIdParamSchema,
+  messagesQuerySchema,
+  sendMessageSchema,
+} from './conversations.schema.js';
+import * as convService from './conversations.service.js';
+
+const router = Router();
+
+router.use(requireAuth);
+
+router.get('/', async (req, res) => {
+  const conversations = await convService.listConversations(req.user.id);
+  res.json({ success: true, data: { conversations } });
+});
+
+router.post('/direct', validate({ body: createDirectSchema }), async (req, res) => {
+  const conversation = await convService.getOrCreateDirectConversation(
+    req.user.id,
+    req.body.targetUserId
+  );
+  res.status(201).json({ success: true, data: { conversation } });
+});
+
+router.get(
+  '/:id/messages',
+  validate({ params: conversationIdParamSchema, query: messagesQuerySchema }),
+  async (req, res) => {
+    const data = await convService.getConversationMessages(
+      req.validatedParams.id,
+      req.user.id,
+      req.validatedQuery
+    );
+    res.json({ success: true, data });
+  }
+);
+
+router.post(
+  '/:id/messages',
+  validate({ params: conversationIdParamSchema, body: sendMessageSchema }),
+  async (req, res) => {
+    const { message, memberIds } = await convService.createEncryptedMessage(
+      req.validatedParams.id,
+      req.user.id,
+      req.body
+    );
+
+    // Relay encrypted message to all conversation participants via Socket.IO
+    const io = getIO();
+    if (io) {
+      for (const uid of memberIds) {
+        io.to(`user:${uid}`).emit('message:new', message);
+      }
+    }
+
+    res.status(201).json({ success: true, data: { message } });
+  }
+);
+
+router.patch(
+  '/:id/read',
+  validate({ params: conversationIdParamSchema }),
+  async (req, res) => {
+    const result = await convService.markConversationRead(
+      req.validatedParams.id,
+      req.user.id
+    );
+
+    // Notify senders live so blue double ticks update immediately
+    const io = getIO();
+    if (io && result.updatedMessages.length > 0) {
+      for (const m of result.updatedMessages) {
+        io.to(`user:${m.senderId}`).emit('message:status', {
+          messageId: m.id,
+          conversationId: result.conversationId,
+          status: 'READ',
+        });
+      }
+    }
+
+    res.json({
+      success: true,
+      data: {
+        conversationId: result.conversationId,
+        lastReadAt: result.lastReadAt,
+        readCount: result.updatedMessages.length,
+      },
+    });
+  }
+);
+
+router.delete(
+  '/:id/messages/:messageId',
+  validate({ params: conversationIdParamSchema }),
+  async (req, res) => {
+    const { messageId } = req.params;
+    const result = await convService.deleteMessage(
+      req.validatedParams.id,
+      messageId,
+      req.user.id
+    );
+
+    const io = getIO();
+    if (io) {
+      for (const uid of result.memberIds) {
+        io.to(`user:${uid}`).emit('message:deleted', {
+          conversationId: result.conversationId,
+          messageId: result.messageId,
+        });
+      }
+    }
+
+    res.json({
+      success: true,
+      data: { deleted: true, messageId: result.messageId },
+    });
+  }
+);
+
+export default router;

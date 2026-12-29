@@ -1,0 +1,299 @@
+import { prisma } from '../../config/db.js';
+import { badRequest, forbidden, notFound } from '../../utils/errors.js';
+
+export async function listConversations(userId) {
+  const memberships = await prisma.conversationMember.findMany({
+    where: { userId },
+    include: {
+      conversation: {
+        include: {
+          members: {
+            include: {
+              user: {
+                select: {
+                  id: true,
+                  username: true,
+                  displayName: true,
+                  isOnline: true,
+                  lastSeenAt: true,
+                },
+              },
+            },
+          },
+          messages: {
+            orderBy: { createdAt: 'desc' },
+            take: 1,
+            select: {
+              id: true,
+              senderId: true,
+              messageType: true,
+              ciphertext: true,
+              iv: true,
+              senderEphKey: true,
+              status: true,
+              isDeleted: true,
+              createdAt: true,
+            },
+          },
+        },
+      },
+    },
+    orderBy: { conversation: { updatedAt: 'desc' } },
+  });
+
+  const results = await Promise.all(
+    memberships.map(async (m) => {
+      const conv = m.conversation;
+      const unreadCount = await prisma.message.count({
+        where: {
+          conversationId: conv.id,
+          senderId: { not: userId },
+          ...(m.lastReadAt ? { createdAt: { gt: m.lastReadAt } } : {}),
+        },
+      });
+
+      const peers = conv.members
+        .filter((mem) => mem.userId !== userId)
+        .map((mem) => mem.user);
+
+      return {
+        id: conv.id,
+        type: conv.type,
+        groupName: conv.groupName,
+        updatedAt: conv.updatedAt,
+        unreadCount,
+        peers,
+        lastMessage: conv.messages[0] ?? null,
+      };
+    })
+  );
+
+  return results;
+}
+
+export async function getOrCreateDirectConversation(userId, targetUserId) {
+  if (userId === targetUserId) {
+    throw badRequest('Cannot create a direct conversation with yourself');
+  }
+
+  const target = await prisma.user.findUnique({ where: { id: targetUserId } });
+  if (!target) throw notFound('Target user not found');
+
+  const existing = await prisma.conversation.findFirst({
+    where: {
+      type: 'DIRECT',
+      AND: [
+        { members: { some: { userId } } },
+        { members: { some: { userId: targetUserId } } },
+      ],
+    },
+    include: {
+      members: {
+        include: {
+          user: {
+            select: {
+              id: true,
+              username: true,
+              displayName: true,
+              isOnline: true,
+              lastSeenAt: true,
+            },
+          },
+        },
+      },
+    },
+  });
+
+  if (existing) {
+    return existing;
+  }
+
+  return prisma.conversation.create({
+    data: {
+      type: 'DIRECT',
+      members: {
+        create: [
+          { userId, role: 'MEMBER' },
+          { userId: targetUserId, role: 'MEMBER' },
+        ],
+      },
+    },
+    include: {
+      members: {
+        include: {
+          user: {
+            select: {
+              id: true,
+              username: true,
+              displayName: true,
+              isOnline: true,
+              lastSeenAt: true,
+            },
+          },
+        },
+      },
+    },
+  });
+}
+
+export async function assertConversationMember(conversationId, userId) {
+  const membership = await prisma.conversationMember.findUnique({
+    where: { conversationId_userId: { conversationId, userId } },
+  });
+  if (!membership) {
+    throw forbidden('You are not a member of this conversation');
+  }
+  return membership;
+}
+
+export async function getConversationMessages(conversationId, userId, { cursor, limit = 40 }) {
+  await assertConversationMember(conversationId, userId);
+
+  const messages = await prisma.message.findMany({
+    where: { conversationId },
+    take: limit + 1,
+    ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+    orderBy: { createdAt: 'desc' },
+    select: {
+      id: true,
+      conversationId: true,
+      senderId: true,
+      messageType: true,
+      ciphertext: true,
+      iv: true,
+      senderEphKey: true,
+      status: true,
+      isDeleted: true,
+      expiresAt: true,
+      createdAt: true,
+    },
+  });
+
+  const hasMore = messages.length > limit;
+  const items = hasMore ? messages.slice(0, limit) : messages;
+  const nextCursor = hasMore ? items[items.length - 1].id : null;
+
+  return { messages: items, nextCursor, hasMore };
+}
+
+export async function createEncryptedMessage(conversationId, senderId, payload) {
+  await assertConversationMember(conversationId, senderId);
+
+  const [message] = await prisma.$transaction([
+    prisma.message.create({
+      data: {
+        conversationId,
+        senderId,
+        messageType: payload.messageType ?? 'TEXT',
+        ciphertext: payload.ciphertext,
+        iv: payload.iv,
+        senderEphKey: payload.senderEphKey ?? null,
+        expiresAt: payload.expiresAt ? new Date(payload.expiresAt) : null,
+      },
+    }),
+    prisma.conversation.update({
+      where: { id: conversationId },
+      data: { updatedAt: new Date() },
+    }),
+  ]);
+
+  const members = await prisma.conversationMember.findMany({
+    where: { conversationId },
+    select: { userId: true },
+  });
+
+  return {
+    message,
+    memberIds: members.map((m) => m.userId),
+  };
+}
+
+export async function markConversationRead(conversationId, userId) {
+  await assertConversationMember(conversationId, userId);
+  const now = new Date();
+
+  const unreadMessages = await prisma.message.findMany({
+    where: {
+      conversationId,
+      senderId: { not: userId },
+      status: { not: 'READ' },
+    },
+    select: { id: true, senderId: true },
+  });
+
+  await prisma.$transaction([
+    prisma.conversationMember.update({
+      where: { conversationId_userId: { conversationId, userId } },
+      data: { lastReadAt: now },
+    }),
+    prisma.message.updateMany({
+      where: {
+        conversationId,
+        senderId: { not: userId },
+        status: { not: 'READ' },
+      },
+      data: { status: 'READ' },
+    }),
+  ]);
+
+  return {
+    conversationId,
+    lastReadAt: now.toISOString(),
+    updatedMessages: unreadMessages,
+  };
+}
+
+export async function deleteMessage(conversationId, messageId, userId) {
+  await assertConversationMember(conversationId, userId);
+
+  const msg = await prisma.message.findFirst({
+    where: { id: messageId, conversationId },
+    select: { id: true, senderId: true },
+  });
+  if (!msg) throw notFound('Message not found');
+  if (msg.senderId !== userId) {
+    throw forbidden('You can only delete your own messages');
+  }
+
+  await prisma.message.update({
+    where: { id: messageId },
+    data: {
+      isDeleted: true,
+      ciphertext: '',
+      iv: '',
+      senderEphKey: null,
+    },
+  });
+
+  const members = await prisma.conversationMember.findMany({
+    where: { conversationId },
+    select: { userId: true },
+  });
+
+  return {
+    deleted: true,
+    conversationId,
+    messageId,
+    memberIds: members.map((m) => m.userId),
+  };
+}
+
+export async function updateMessageStatus(messageId, userId, status) {
+  const msg = await prisma.message.findUnique({
+    where: { id: messageId },
+    select: { id: true, conversationId: true, senderId: true, status: true },
+  });
+  if (!msg) return null;
+
+  await assertConversationMember(msg.conversationId, userId);
+  if (msg.senderId === userId) return null;
+
+  // Never downgrade READ -> DELIVERED
+  if (msg.status === 'READ' && status === 'DELIVERED') return msg;
+
+  return prisma.message.update({
+    where: { id: messageId },
+    data: { status },
+    select: { id: true, conversationId: true, senderId: true, status: true },
+  });
+}

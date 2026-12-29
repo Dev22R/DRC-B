@@ -1,0 +1,287 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================================
+// USERS & ZERO-KNOWLEDGE AUTHENTICATION (Email + OTP)
+// ============================================================
+
+model User {
+  id                 String    @id @default(uuid())
+  email              String    @unique
+  username           String?   @unique
+  displayName        String?
+  avatarObjectKey    String?
+  avatarIv           String?
+  encryptedKeyBackup String?   @db.Text
+  isProfileComplete  Boolean   @default(false)
+  isOnline           Boolean   @default(false)
+  lastSeenAt         DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  devices            UserDevice[]
+  preKeys            PreKeyBundle[]
+  refreshTokens      RefreshToken[]
+  memberships        ConversationMember[]
+  sentMessages       Message[]            @relation("SentMessages")
+  stories            Story[]              @relation("AuthoredStories")
+  storyKeys          StoryKey[]           @relation("ViewerStoryKeys")
+  storyViews         StoryView[]
+  sentSnaps          Snap[]               @relation("SentSnaps")
+  receivedSnaps      Snap[]               @relation("ReceivedSnaps")
+  streaksAsA         Streak[]             @relation("StreakUserA")
+  streaksAsB         Streak[]             @relation("StreakUserB")
+
+  @@index([email])
+  @@index([username])
+}
+
+model EmailOtp {
+  id         String    @id @default(uuid())
+  email      String
+  otpHash    String
+  attempts   Int       @default(0)
+  maxAttempts Int      @default(5)
+  expiresAt  DateTime
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([email, createdAt])
+  @@index([expiresAt])
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  userId    String
+  tokenHash String    @unique
+  userAgent String?
+  ipAddress String?
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+// ============================================================
+// E2EE PUBLIC KEYS (Server never sees private keys)
+// ============================================================
+
+model UserDevice {
+  id                String   @id @default(uuid())
+  userId            String
+  deviceName        String   @default("Web Browser")
+  identityPublicKey String   @db.Text
+  signedPreKey      String   @db.Text
+  signedPreKeySig   String?  @db.Text
+  isActive          Boolean  @default(true)
+  lastActiveAt      DateTime @default(now())
+  createdAt         DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model PreKeyBundle {
+  id         String    @id @default(uuid())
+  userId     String
+  keyId      Int
+  publicKey  String    @db.Text
+  consumedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, keyId])
+  @@index([userId, consumedAt])
+}
+
+// ============================================================
+// ENCRYPTED CONVERSATIONS & MESSAGES
+// ============================================================
+
+enum ConversationType {
+  DIRECT
+  GROUP
+}
+
+enum MemberRole {
+  ADMIN
+  MEMBER
+}
+
+enum MessageType {
+  TEXT
+  IMAGE
+  VIDEO
+  VOICE
+  FILE
+  STORY_REPLY
+  SYSTEM
+}
+
+enum MessageStatus {
+  SENT
+  DELIVERED
+  READ
+}
+
+model Conversation {
+  id        String           @id @default(uuid())
+  type      ConversationType @default(DIRECT)
+  groupName String?
+  createdAt DateTime         @default(now())
+  updatedAt DateTime         @updatedAt
+
+  members  ConversationMember[]
+  messages Message[]
+
+  @@index([updatedAt])
+}
+
+model ConversationMember {
+  id             String     @id @default(uuid())
+  conversationId String
+  userId         String
+  role           MemberRole @default(MEMBER)
+  lastReadAt     DateTime?
+  joinedAt       DateTime   @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@index([userId])
+}
+
+model Message {
+  id             String        @id @default(uuid())
+  conversationId String
+  senderId       String
+  messageType    MessageType   @default(TEXT)
+  ciphertext     String        @db.Text
+  iv             String
+  senderEphKey   String?       @db.Text
+  status         MessageStatus @default(SENT)
+  isDeleted      Boolean       @default(false)
+  expiresAt      DateTime?
+  createdAt      DateTime      @default(now())
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sender       User         @relation("SentMessages", fields: [senderId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId, createdAt])
+  @@index([senderId])
+  @@index([expiresAt])
+}
+
+// ============================================================
+// 24-HOUR E2EE STORIES / STATUS
+// ============================================================
+
+enum MediaKind {
+  IMAGE
+  VIDEO
+}
+
+enum StoryVisibility {
+  ALL
+  CLOSE_FRIENDS
+  CUSTOM
+}
+
+model Story {
+  id               String          @id @default(uuid())
+  authorId         String
+  objectKey        String          @unique
+  mediaType        MediaKind
+  iv               String
+  encryptedCaption String?         @db.Text
+  visibility       StoryVisibility @default(ALL)
+  expiresAt        DateTime
+  createdAt        DateTime        @default(now())
+
+  author User        @relation("AuthoredStories", fields: [authorId], references: [id], onDelete: Cascade)
+  keys   StoryKey[]
+  views  StoryView[]
+
+  @@index([authorId, expiresAt])
+  @@index([expiresAt])
+}
+
+model StoryKey {
+  id              String @id @default(uuid())
+  storyId         String
+  viewerId        String
+  wrappedStoryKey String @db.Text
+
+  story  Story @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  viewer User  @relation("ViewerStoryKeys", fields: [viewerId], references: [id], onDelete: Cascade)
+
+  @@unique([storyId, viewerId])
+  @@index([viewerId])
+}
+
+model StoryView {
+  id       String   @id @default(uuid())
+  storyId  String
+  viewerId String
+  viewedAt DateTime @default(now())
+
+  story  Story @relation(fields: [storyId], references: [id], onDelete: Cascade)
+  viewer User  @relation(fields: [viewerId], references: [id], onDelete: Cascade)
+
+  @@unique([storyId, viewerId])
+}
+
+// ============================================================
+// DAILY SNAPS (VIEW-ONCE / TIMED) & STREAKS
+// ============================================================
+
+model Snap {
+  id            String    @id @default(uuid())
+  senderId      String
+  receiverId    String
+  objectKey     String    @unique
+  iv            String
+  encryptedMeta String    @db.Text
+  viewTimerSec  Int       @default(5)
+  isOpened      Boolean   @default(false)
+  openedAt      DateTime?
+  expiresAt     DateTime
+  createdAt     DateTime  @default(now())
+
+  sender   User @relation("SentSnaps", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver User @relation("ReceivedSnaps", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@index([receiverId, isOpened, expiresAt])
+  @@index([senderId])
+  @@index([expiresAt])
+}
+
+model Streak {
+  id            String    @id @default(uuid())
+  userAId       String
+  userBId       String
+  streakCount   Int       @default(0)
+  lastSnapFromA DateTime?
+  lastSnapFromB DateTime?
+  updatedAt     DateTime  @updatedAt
+
+  userA User @relation("StreakUserA", fields: [userAId], references: [id], onDelete: Cascade)
+  userB User @relation("StreakUserB", fields: [userBId], references: [id], onDelete: Cascade)
+
+  @@unique([userAId, userBId])
+  @@index([userAId])
+  @@index([userBId])
+}

@@ -1,0 +1,439 @@
+{
+  "info": {
+    "name": "DRC Secure Chat API",
+    "description": "Zero-Knowledge E2EE Chat, 24h Stories & Daily Snaps backend API collection. Kept in sync with Swagger (/api/docs).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000", "type": "string" },
+    { "key": "accessToken", "value": "", "type": "string" },
+    { "key": "testEmail", "value": "alice@example.com", "type": "string" },
+    { "key": "targetUserId", "value": "", "type": "string" },
+    { "key": "conversationId", "value": "", "type": "string" },
+    { "key": "objectKey", "value": "", "type": "string" },
+    { "key": "storyId", "value": "", "type": "string" },
+    { "key": "snapId", "value": "", "type": "string" }
+  ],
+  "item": [
+    {
+      "name": "System",
+      "item": [
+        {
+          "name": "Health Check",
+          "request": {
+            "method": "GET",
+            "url": { "raw": "{{baseUrl}}/api/health", "host": ["{{baseUrl}}"], "path": ["api", "health"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Auth (Email + OTP)",
+      "item": [
+        {
+          "name": "Request OTP",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{testEmail}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/auth/request-otp", "host": ["{{baseUrl}}"], "path": ["api", "auth", "request-otp"] }
+          }
+        },
+        {
+          "name": "Verify OTP (Saves accessToken)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json?.data?.accessToken) { pm.collectionVariables.set('accessToken', json.data.accessToken); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Content-Type", "value": "application/json" }],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{testEmail}}\",\n  \"otp\": \"123456\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/auth/verify-otp", "host": ["{{baseUrl}}"], "path": ["api", "auth", "verify-otp"] }
+          }
+        },
+        {
+          "name": "Refresh Session",
+          "request": {
+            "method": "POST",
+            "url": { "raw": "{{baseUrl}}/api/auth/refresh", "host": ["{{baseUrl}}"], "path": ["api", "auth", "refresh"] }
+          }
+        },
+        {
+          "name": "Logout",
+          "request": {
+            "method": "POST",
+            "url": { "raw": "{{baseUrl}}/api/auth/logout", "host": ["{{baseUrl}}"], "path": ["api", "auth", "logout"] }
+          }
+        },
+        {
+          "name": "Get Me",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/auth/me", "host": ["{{baseUrl}}"], "path": ["api", "auth", "me"] }
+          }
+        },
+        {
+          "name": "Update Profile",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"username\": \"alice_dev\",\n  \"displayName\": \"Alice\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/auth/profile", "host": ["{{baseUrl}}"], "path": ["api", "auth", "profile"] }
+          }
+        },
+        {
+          "name": "Get Encrypted Key Backup (Restore)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/auth/key-backup", "host": ["{{baseUrl}}"], "path": ["api", "auth", "key-backup"] }
+          }
+        },
+        {
+          "name": "Save Encrypted Key Backup",
+          "request": {
+            "method": "PUT",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"encryptedKeyBackup\": \"base64_encrypted_private_key_bundle_blob\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/auth/key-backup", "host": ["{{baseUrl}}"], "path": ["api", "auth", "key-backup"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Users",
+      "item": [
+        {
+          "name": "Search Users",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/users/search?q=alice&limit=15",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "users", "search"],
+              "query": [{ "key": "q", "value": "alice" }, { "key": "limit", "value": "15" }]
+            }
+          }
+        },
+        {
+          "name": "Get User by Username",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/users/alice_dev", "host": ["{{baseUrl}}"], "path": ["api", "users", "alice_dev"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "E2EE Keys",
+      "item": [
+        {
+          "name": "Register Device Public Keys",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"deviceName\": \"Chrome Windows\",\n  \"identityPublicKey\": \"base64_x25519_identity_public_key_example\",\n  \"signedPreKey\": \"base64_x25519_signed_prekey_example\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/keys/device", "host": ["{{baseUrl}}"], "path": ["api", "keys", "device"] }
+          }
+        },
+        {
+          "name": "Upload One-Time PreKeys",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"preKeys\": [\n    { \"keyId\": 1, \"publicKey\": \"base64_x25519_one_time_prekey_1_example\" }\n  ]\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/keys/prekeys", "host": ["{{baseUrl}}"], "path": ["api", "keys", "prekeys"] }
+          }
+        },
+        {
+          "name": "Get Recipient Public Key Bundle",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/keys/{{targetUserId}}", "host": ["{{baseUrl}}"], "path": ["api", "keys", "{{targetUserId}}"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Conversations & Messages",
+      "item": [
+        {
+          "name": "List Conversations",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/conversations", "host": ["{{baseUrl}}"], "path": ["api", "conversations"] }
+          }
+        },
+        {
+          "name": "Create/Get Direct Conversation (Saves conversationId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json?.data?.conversation?.id) { pm.collectionVariables.set('conversationId', json.data.conversation.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"targetUserId\": \"{{targetUserId}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/conversations/direct", "host": ["{{baseUrl}}"], "path": ["api", "conversations", "direct"] }
+          }
+        },
+        {
+          "name": "Get Encrypted Messages",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": {
+              "raw": "{{baseUrl}}/api/conversations/{{conversationId}}/messages?limit=40",
+              "host": ["{{baseUrl}}"],
+              "path": ["api", "conversations", "{{conversationId}}", "messages"],
+              "query": [{ "key": "limit", "value": "40" }]
+            }
+          }
+        },
+        {
+          "name": "Send Encrypted Message (REST + Socket Relay)",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"messageType\": \"TEXT\",\n  \"ciphertext\": \"base64_aes_gcm_ciphertext_example\",\n  \"iv\": \"base64_12byte_iv\",\n  \"senderEphKey\": \"base64_ephemeral_pub_key\"\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/conversations/{{conversationId}}/messages", "host": ["{{baseUrl}}"], "path": ["api", "conversations", "{{conversationId}}", "messages"] }
+          }
+        },
+        {
+          "name": "Mark Conversation Read",
+          "request": {
+            "method": "PATCH",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/conversations/{{conversationId}}/read", "host": ["{{baseUrl}}"], "path": ["api", "conversations", "{{conversationId}}", "read"] }
+          }
+        },
+        {
+          "name": "Delete / Unsend Own Message",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/conversations/{{conversationId}}/messages/MESSAGE_ID", "host": ["{{baseUrl}}"], "path": ["api", "conversations", "{{conversationId}}", "messages", "MESSAGE_ID"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Encrypted Media (.enc)",
+      "item": [
+        {
+          "name": "Presign Upload (Saves objectKey)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json?.data?.objectKey) { pm.collectionVariables.set('objectKey', json.data.objectKey); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"kind\": \"media\",\n  \"sizeBytes\": 1024\n}" },
+            "url": { "raw": "{{baseUrl}}/api/media/presign-upload", "host": ["{{baseUrl}}"], "path": ["api", "media", "presign-upload"] }
+          }
+        },
+        {
+          "name": "Presign Download",
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": { "mode": "raw", "raw": "{\n  \"objectKey\": \"{{objectKey}}\"\n}" },
+            "url": { "raw": "{{baseUrl}}/api/media/presign-download", "host": ["{{baseUrl}}"], "path": ["api", "media", "presign-download"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Stories (24h E2EE)",
+      "item": [
+        {
+          "name": "Create Story (Saves storyId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json?.data?.story?.id) { pm.collectionVariables.set('storyId', json.data.story.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"objectKey\": \"story/00000000-0000-0000-0000-000000000000.enc\",\n  \"mediaType\": \"IMAGE\",\n  \"iv\": \"base64_12byte_iv\",\n  \"visibility\": \"ALL\",\n  \"wrappedKeys\": [\n    { \"viewerId\": \"{{targetUserId}}\", \"wrappedStoryKey\": \"base64_wrapped_story_key_example\" }\n  ]\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/stories", "host": ["{{baseUrl}}"], "path": ["api", "stories"] }
+          }
+        },
+        {
+          "name": "Get Stories Feed",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/stories/feed", "host": ["{{baseUrl}}"], "path": ["api", "stories", "feed"] }
+          }
+        },
+        {
+          "name": "Mark Story Viewed",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/stories/{{storyId}}/view", "host": ["{{baseUrl}}"], "path": ["api", "stories", "{{storyId}}", "view"] }
+          }
+        },
+        {
+          "name": "Get Story Views (Author Only)",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/stories/{{storyId}}/views", "host": ["{{baseUrl}}"], "path": ["api", "stories", "{{storyId}}", "views"] }
+          }
+        },
+        {
+          "name": "Delete Story",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/stories/{{storyId}}", "host": ["{{baseUrl}}"], "path": ["api", "stories", "{{storyId}}"] }
+          }
+        }
+      ]
+    },
+    {
+      "name": "Daily Snaps & Streaks",
+      "item": [
+        {
+          "name": "Send Snap (Saves snapId)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const json = pm.response.json();",
+                  "if (json?.data?.snap?.id) { pm.collectionVariables.set('snapId', json.data.snap.id); }"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              { "key": "Content-Type", "value": "application/json" },
+              { "key": "Authorization", "value": "Bearer {{accessToken}}" }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"receiverId\": \"{{targetUserId}}\",\n  \"objectKey\": \"snap/00000000-0000-0000-0000-000000000000.enc\",\n  \"iv\": \"base64_12byte_iv\",\n  \"encryptedMeta\": \"base64_encrypted_snap_key_and_caption\",\n  \"viewTimerSec\": 5\n}"
+            },
+            "url": { "raw": "{{baseUrl}}/api/snaps", "host": ["{{baseUrl}}"], "path": ["api", "snaps"] }
+          }
+        },
+        {
+          "name": "Get Snap Inbox",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/snaps/inbox", "host": ["{{baseUrl}}"], "path": ["api", "snaps", "inbox"] }
+          }
+        },
+        {
+          "name": "Open Snap (One-Time)",
+          "request": {
+            "method": "POST",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/snaps/{{snapId}}/open", "host": ["{{baseUrl}}"], "path": ["api", "snaps", "{{snapId}}", "open"] }
+          }
+        },
+        {
+          "name": "Wipe Snap Permanently",
+          "request": {
+            "method": "DELETE",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/snaps/{{snapId}}/wipe", "host": ["{{baseUrl}}"], "path": ["api", "snaps", "{{snapId}}", "wipe"] }
+          }
+        },
+        {
+          "name": "Get Active Streaks",
+          "request": {
+            "method": "GET",
+            "header": [{ "key": "Authorization", "value": "Bearer {{accessToken}}" }],
+            "url": { "raw": "{{baseUrl}}/api/streaks", "host": ["{{baseUrl}}"], "path": ["api", "streaks"] }
+          }
+        }
+      ]
+    }
+  ]
+}
