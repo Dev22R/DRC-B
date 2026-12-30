@@ -26,3 +26,7 @@ export const sendMessageSchema = z.object({
 export const updateThemeSchema = z.object({
   themeKey: z.enum(['blush', 'lavender', 'peach', 'mint', 'starry']),
 });
+
+export const reactMessageSchema = z.object({
+  emoji: z.string().trim().max(32), // empty string clears reaction; allows any Unicode emoji
+});

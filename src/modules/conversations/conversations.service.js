@@ -167,6 +167,12 @@ export async function getConversationMessages(conversationId, userId, { cursor, 
       isDeleted: true,
       expiresAt: true,
       createdAt: true,
+      reactions: {
+        select: {
+          userId: true,
+          emoji: true,
+        },
+      },
     },
   });
 
@@ -296,6 +302,51 @@ export async function updateConversationTheme(conversationId, userId, themeKey) 
   return {
     conversationId: conv.id,
     themeKey: conv.themeKey,
+    memberIds: members.map((m) => m.userId),
+  };
+}
+
+export async function toggleMessageReaction(conversationId, messageId, userId, rawEmoji) {
+  await assertConversationMember(conversationId, userId);
+
+  const msg = await prisma.message.findFirst({
+    where: { id: messageId, conversationId, isDeleted: false },
+    select: { id: true },
+  });
+  if (!msg) throw notFound('Message not found');
+
+  const emoji = (rawEmoji || '').trim();
+  const existing = await prisma.messageReaction.findUnique({
+    where: { messageId_userId: { messageId, userId } },
+  });
+
+  if (!emoji || (existing && existing.emoji === emoji)) {
+    if (existing) {
+      await prisma.messageReaction.delete({ where: { id: existing.id } });
+    }
+  } else {
+    await prisma.messageReaction.upsert({
+      where: { messageId_userId: { messageId, userId } },
+      update: { emoji },
+      create: { messageId, userId, emoji },
+    });
+  }
+
+  const [reactions, members] = await Promise.all([
+    prisma.messageReaction.findMany({
+      where: { messageId },
+      select: { userId: true, emoji: true },
+    }),
+    prisma.conversationMember.findMany({
+      where: { conversationId },
+      select: { userId: true },
+    }),
+  ]);
+
+  return {
+    conversationId,
+    messageId,
+    reactions,
     memberIds: members.map((m) => m.userId),
   };
 }

@@ -9,6 +9,7 @@ import {
   messagesQuerySchema,
   sendMessageSchema,
   updateThemeSchema,
+  reactMessageSchema,
 } from './conversations.schema.js';
 import * as convService from './conversations.service.js';
 
@@ -160,6 +161,39 @@ router.patch(
       data: {
         conversationId: result.conversationId,
         themeKey: result.themeKey,
+      },
+    });
+  }
+);
+
+router.post(
+  '/:id/messages/:messageId/react',
+  validate({ params: conversationIdParamSchema, body: reactMessageSchema }),
+  async (req, res) => {
+    const { messageId } = req.params;
+    const result = await convService.toggleMessageReaction(
+      req.validatedParams.id,
+      messageId,
+      req.user.id,
+      req.body.emoji
+    );
+
+    const io = getIO();
+    if (io) {
+      for (const uid of result.memberIds) {
+        io.to(`user:${uid}`).emit('message:reaction', {
+          conversationId: result.conversationId,
+          messageId: result.messageId,
+          reactions: result.reactions,
+        });
+      }
+    }
+
+    res.json({
+      success: true,
+      data: {
+        messageId: result.messageId,
+        reactions: result.reactions,
       },
     });
   }
