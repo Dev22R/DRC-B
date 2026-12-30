@@ -41,35 +41,48 @@ export async function listConversations(userId) {
     orderBy: { conversation: { updatedAt: 'desc' } },
   });
 
-  const results = await Promise.all(
-    memberships.map(async (m) => {
-      const conv = m.conversation;
-      const unreadCount = await prisma.message.count({
+  // Single batched unread count query instead of N+1 queries per chat
+  const convIds = memberships.map((m) => m.conversation.id);
+  const unreadRows = convIds.length
+    ? await prisma.message.findMany({
         where: {
-          conversationId: conv.id,
+          conversationId: { in: convIds },
           senderId: { not: userId },
-          ...(m.lastReadAt ? { createdAt: { gt: m.lastReadAt } } : {}),
+          isDeleted: false,
+          status: { not: 'READ' },
         },
-      });
+        select: { conversationId: true, createdAt: true },
+      })
+    : [];
 
-      const peers = conv.members
-        .filter((mem) => mem.userId !== userId)
-        .map((mem) => mem.user);
-
-      return {
-        id: conv.id,
-        type: conv.type,
-        groupName: conv.groupName,
-        themeKey: conv.themeKey || 'blush',
-        updatedAt: conv.updatedAt,
-        unreadCount,
-        peers,
-        lastMessage: conv.messages[0] ?? null,
-      };
-    })
+  const lastReadMap = new Map(
+    memberships.map((m) => [m.conversation.id, m.lastReadAt?.getTime() ?? 0])
   );
+  const unreadMap = new Map();
+  for (const row of unreadRows) {
+    const lastReadMs = lastReadMap.get(row.conversationId) || 0;
+    if (row.createdAt.getTime() > lastReadMs) {
+      unreadMap.set(row.conversationId, (unreadMap.get(row.conversationId) || 0) + 1);
+    }
+  }
 
-  return results;
+  return memberships.map((m) => {
+    const conv = m.conversation;
+    const peers = conv.members
+      .filter((mem) => mem.userId !== userId)
+      .map((mem) => mem.user);
+
+    return {
+      id: conv.id,
+      type: conv.type,
+      groupName: conv.groupName,
+      themeKey: conv.themeKey || 'blush',
+      updatedAt: conv.updatedAt,
+      unreadCount: unreadMap.get(conv.id) || 0,
+      peers,
+      lastMessage: conv.messages[0] ?? null,
+    };
+  });
 }
 
 export async function getOrCreateDirectConversation(userId, targetUserId) {
