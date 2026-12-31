@@ -76,10 +76,7 @@ if (!isProd) {
   app.use('/api', swaggerRoutes);
 }
 
-// Global rate limit
-app.use('/api', apiLimiter);
-
-// Health check
+// Health check (placed BEFORE global rate limiter so UptimeRobot/monitors never get 429)
 app.get('/api/health', (_req, res) => {
   res.json({
     success: true,
@@ -91,6 +88,9 @@ app.get('/api/health', (_req, res) => {
     timestamp: new Date().toISOString(),
   });
 });
+
+// Global rate limit
+app.use('/api', apiLimiter);
 
 // Feature routes
 app.use('/api/auth', authRoutes);
