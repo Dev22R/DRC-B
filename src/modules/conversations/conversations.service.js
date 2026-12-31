@@ -198,6 +198,7 @@ export async function getConversationMessages(conversationId, userId, { cursor, 
 
 export async function createEncryptedMessage(conversationId, senderId, payload) {
   await assertConversationMember(conversationId, senderId);
+  const now = new Date();
 
   const [message] = await prisma.$transaction([
     prisma.message.create({
@@ -213,7 +214,19 @@ export async function createEncryptedMessage(conversationId, senderId, payload) 
     }),
     prisma.conversation.update({
       where: { id: conversationId },
-      data: { updatedAt: new Date() },
+      data: { updatedAt: now },
+    }),
+    prisma.conversationMember.update({
+      where: { conversationId_userId: { conversationId, userId: senderId } },
+      data: { lastReadAt: now },
+    }),
+    prisma.message.updateMany({
+      where: {
+        conversationId,
+        senderId: { not: senderId },
+        status: { not: 'READ' },
+      },
+      data: { status: 'READ' },
     }),
   ]);
 
