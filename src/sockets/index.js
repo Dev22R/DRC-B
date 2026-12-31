@@ -157,7 +157,7 @@ export function initSocket(httpServer) {
     // E2EE encrypted message relay (server CANNOT read ciphertext)
     socket.on('message:send', async (payload, ack) => {
       try {
-        const { conversationId, messageType, ciphertext, iv, senderEphKey, expiresAt } =
+        const { conversationId, messageType, ciphertext, iv, senderEphKey, replyToId, expiresAt } =
           payload || {};
         if (!conversationId || !ciphertext || !iv) {
           return ack?.({ ok: false, error: 'Missing required encrypted message fields' });
@@ -168,6 +168,7 @@ export function initSocket(httpServer) {
           ciphertext,
           iv,
           senderEphKey,
+          replyToId,
           expiresAt,
         });
 
@@ -207,6 +208,52 @@ export function initSocket(httpServer) {
       } catch (err) {
         logger.warn({ err: err.message, userId }, 'socket message:ack failed');
       }
+    });
+
+    // Watch / Listen Together synced playback events
+    socket.on('media:sync', (payload) => {
+      const { conversationId, url, action, timeSec } = payload || {};
+      if (!conversationId || !socket.rooms.has(`conv:${conversationId}`)) return;
+      socket.to(`conv:${conversationId}`).emit('media:sync', {
+        conversationId,
+        userId,
+        url,
+        action,
+        timeSec: Number(timeSec) || 0,
+        at: Date.now(),
+      });
+    });
+
+    // 1-on-1 WebRTC Audio/Video Call signaling
+    socket.on('call:offer', ({ toUserId, conversationId, callType, offer }) => {
+      if (!toUserId || !offer) return;
+      io.to(`user:${toUserId}`).emit('call:offer', {
+        fromUserId: userId,
+        fromName: socket.user.username || 'Friend',
+        conversationId,
+        callType: callType === 'video' ? 'video' : 'audio',
+        offer,
+      });
+    });
+
+    socket.on('call:answer', ({ toUserId, answer }) => {
+      if (!toUserId || !answer) return;
+      io.to(`user:${toUserId}`).emit('call:answer', { fromUserId: userId, answer });
+    });
+
+    socket.on('call:ice', ({ toUserId, candidate }) => {
+      if (!toUserId || !candidate) return;
+      io.to(`user:${toUserId}`).emit('call:ice', { fromUserId: userId, candidate });
+    });
+
+    socket.on('call:reject', ({ toUserId }) => {
+      if (!toUserId) return;
+      io.to(`user:${toUserId}`).emit('call:reject', { fromUserId: userId });
+    });
+
+    socket.on('call:end', ({ toUserId }) => {
+      if (!toUserId) return;
+      io.to(`user:${toUserId}`).emit('call:end', { fromUserId: userId });
     });
 
     socket.on('disconnect', () => {

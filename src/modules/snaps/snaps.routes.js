@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { prisma } from '../../config/db.js';
 import { requireAuth } from '../../middlewares/auth.js';
 import { validate } from '../../middlewares/validate.js';
 import { getIO } from '../../sockets/index.js';
@@ -48,6 +49,27 @@ router.post('/:id/open', validate({ params: snapIdParamSchema }), async (req, re
 router.delete('/:id/wipe', validate({ params: snapIdParamSchema }), async (req, res) => {
   const result = await snapsService.wipeSnap(req.validatedParams.id, req.user.id);
   res.json({ success: true, data: result });
+});
+
+router.post('/:id/screenshot', validate({ params: snapIdParamSchema }), async (req, res) => {
+  const snap = await prisma.snap.findUnique({
+    where: { id: req.validatedParams.id },
+    select: { id: true, senderId: true, receiverId: true },
+  });
+  if (snap && snap.receiverId === req.user.id) {
+    await prisma.snap.update({
+      where: { id: snap.id },
+      data: { screenshotNotifiedAt: new Date() },
+    });
+    const io = getIO();
+    if (io) {
+      io.to(`user:${snap.senderId}`).emit('snap:screenshot', {
+        snapId: snap.id,
+        byUserId: req.user.id,
+      });
+    }
+  }
+  res.json({ success: true, data: { notified: true } });
 });
 
 export default router;

@@ -8,6 +8,10 @@ import {
   conversationIdParamSchema,
   messagesQuerySchema,
   sendMessageSchema,
+  editMessageSchema,
+  pinMessageSchema,
+  updateSettingsSchema,
+  loveNoteSchema,
   updateThemeSchema,
   reactMessageSchema,
 } from './conversations.schema.js';
@@ -196,6 +200,134 @@ router.post(
         reactions: result.reactions,
       },
     });
+  }
+);
+
+router.patch(
+  '/:id/messages/:messageId',
+  validate({ params: conversationIdParamSchema, body: editMessageSchema }),
+  async (req, res) => {
+    const result = await convService.editMessage(
+      req.validatedParams.id,
+      req.params.messageId,
+      req.user.id,
+      req.body
+    );
+
+    const io = getIO();
+    if (io) {
+      for (const uid of result.memberIds) {
+        io.to(`user:${uid}`).emit('message:edited', result.message);
+      }
+    }
+
+    res.json({ success: true, data: { message: result.message } });
+  }
+);
+
+router.post(
+  '/:id/messages/:messageId/star',
+  validate({ params: conversationIdParamSchema }),
+  async (req, res) => {
+    const result = await convService.toggleStarMessage(
+      req.validatedParams.id,
+      req.params.messageId,
+      req.user.id
+    );
+
+    const io = getIO();
+    if (io) {
+      for (const uid of result.memberIds) {
+        io.to(`user:${uid}`).emit('message:starred', {
+          conversationId: result.conversationId,
+          messageId: result.id,
+          isStarred: result.isStarred,
+        });
+      }
+    }
+
+    res.json({ success: true, data: { messageId: result.id, isStarred: result.isStarred } });
+  }
+);
+
+router.patch(
+  '/:id/pin',
+  validate({ params: conversationIdParamSchema, body: pinMessageSchema }),
+  async (req, res) => {
+    const result = await convService.updatePinnedMessage(
+      req.validatedParams.id,
+      req.user.id,
+      req.body.messageId
+    );
+
+    const io = getIO();
+    if (io) {
+      for (const uid of result.memberIds) {
+        io.to(`user:${uid}`).emit('conversation:pin', {
+          conversationId: result.conversationId,
+          pinnedMessageId: result.pinnedMessageId,
+        });
+      }
+    }
+
+    res.json({ success: true, data: { pinnedMessageId: result.pinnedMessageId } });
+  }
+);
+
+router.patch(
+  '/:id/settings',
+  validate({ params: conversationIdParamSchema, body: updateSettingsSchema }),
+  async (req, res) => {
+    const result = await convService.updateConversationSettings(
+      req.validatedParams.id,
+      req.user.id,
+      req.body
+    );
+
+    const io = getIO();
+    if (io && result.shared) {
+      for (const uid of result.memberIds) {
+        io.to(`user:${uid}`).emit('conversation:settings', {
+          conversationId: result.conversationId,
+          ...result.shared,
+        });
+      }
+    }
+
+    res.json({ success: true, data: result });
+  }
+);
+
+router.get(
+  '/:id/love-notes',
+  validate({ params: conversationIdParamSchema }),
+  async (req, res) => {
+    const notes = await convService.getLoveNotes(req.validatedParams.id, req.user.id);
+    res.json({ success: true, data: { notes } });
+  }
+);
+
+router.post(
+  '/:id/love-notes',
+  validate({ params: conversationIdParamSchema, body: loveNoteSchema }),
+  async (req, res) => {
+    const result = await convService.upsertLoveNote(
+      req.validatedParams.id,
+      req.user.id,
+      req.body
+    );
+
+    const io = getIO();
+    if (io) {
+      for (const uid of result.memberIds) {
+        io.to(`user:${uid}`).emit('love-note:updated', {
+          conversationId: req.validatedParams.id,
+          note: result.note,
+        });
+      }
+    }
+
+    res.status(201).json({ success: true, data: { note: result.note } });
   }
 );
 

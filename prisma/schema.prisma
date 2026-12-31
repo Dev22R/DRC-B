@@ -22,6 +22,10 @@ model User {
   avatarObjectKey    String?
   avatarIv           String?
   encryptedKeyBackup String?   @db.Text
+  moodEmoji          String?
+  moodText           String?
+  moodUpdatedAt      DateTime?
+  notifShowSender    Boolean   @default(true)
   isProfileComplete  Boolean   @default(false)
   isOnline           Boolean   @default(false)
   lastSeenAt         DateTime?
@@ -146,8 +150,13 @@ model Conversation {
   id        String           @id @default(uuid())
   type      ConversationType @default(DIRECT)
   groupName String?
-  themeKey  String           @default("blush")
-  createdAt DateTime         @default(now())
+  themeKey          String           @default("blush")
+  disappearAfterSec Int              @default(0)
+  specialDateTitle  String?
+  specialDateAt     DateTime?
+  quickEmoji        String           @default("❤️")
+  pinnedMessageId   String?
+  createdAt         DateTime         @default(now())
   updatedAt DateTime         @updatedAt
 
   members  ConversationMember[]
@@ -161,6 +170,8 @@ model ConversationMember {
   conversationId String
   userId         String
   role           MemberRole @default(MEMBER)
+  nickname       String?
+  isArchived     Boolean    @default(false)
   lastReadAt     DateTime?
   joinedAt       DateTime   @default(now())
 
@@ -180,6 +191,9 @@ model Message {
   iv             String
   senderEphKey   String?       @db.Text
   status         MessageStatus @default(SENT)
+  replyToId      String?
+  isStarred      Boolean       @default(false)
+  editedAt       DateTime?
   isDeleted      Boolean       @default(false)
   expiresAt      DateTime?
   createdAt      DateTime      @default(now())
@@ -229,6 +243,8 @@ model Story {
   mediaType        MediaKind
   iv               String
   encryptedCaption String?         @db.Text
+  textContent      String?         @db.Text
+  bgGradient       String?
   visibility       StoryVisibility @default(ALL)
   expiresAt        DateTime
   createdAt        DateTime        @default(now())
@@ -277,8 +293,11 @@ model Snap {
   objectKey     String    @unique
   iv            String
   encryptedMeta String    @db.Text
-  viewTimerSec  Int       @default(5)
-  isOpened      Boolean   @default(false)
+  viewTimerSec         Int       @default(5)
+  allowReplay          Boolean   @default(true)
+  replayUsed           Boolean   @default(false)
+  screenshotNotifiedAt DateTime?
+  isOpened             Boolean   @default(false)
   openedAt      DateTime?
   expiresAt     DateTime
   createdAt     DateTime  @default(now())
@@ -295,8 +314,10 @@ model Streak {
   id            String    @id @default(uuid())
   userAId       String
   userBId       String
-  streakCount   Int       @default(0)
-  lastSnapFromA DateTime?
+  streakCount      Int       @default(0)
+  freezeCount      Int       @default(1)
+  lastFreezeUsedAt DateTime?
+  lastSnapFromA    DateTime?
   lastSnapFromB DateTime?
   updatedAt     DateTime  @updatedAt
 
@@ -323,4 +344,21 @@ model PushSubscription {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+}
+
+// ============================================================
+// LOVE-SPACE DAILY QUESTIONS / LOVE NOTES
+// ============================================================
+
+model LoveNote {
+  id             String   @id @default(uuid())
+  conversationId String
+  dateKey        String
+  prompt         String
+  authorId       String
+  answer         String   @db.Text
+  createdAt      DateTime @default(now())
+
+  @@unique([conversationId, dateKey, authorId])
+  @@index([conversationId, dateKey])
 }

@@ -14,6 +14,10 @@ export async function listConversations(userId) {
                   id: true,
                   username: true,
                   displayName: true,
+                  avatarObjectKey: true,
+                  moodEmoji: true,
+                  moodText: true,
+                  moodUpdatedAt: true,
                   isOnline: true,
                   lastSeenAt: true,
                 },
@@ -77,6 +81,13 @@ export async function listConversations(userId) {
       type: conv.type,
       groupName: conv.groupName,
       themeKey: conv.themeKey || 'blush',
+      disappearAfterSec: conv.disappearAfterSec || 0,
+      specialDateTitle: conv.specialDateTitle || null,
+      specialDateAt: conv.specialDateAt || null,
+      quickEmoji: conv.quickEmoji || '❤️',
+      pinnedMessageId: conv.pinnedMessageId || null,
+      nickname: m.nickname || null,
+      isArchived: Boolean(m.isArchived),
       updatedAt: conv.updatedAt,
       unreadCount: unreadMap.get(conv.id) || 0,
       peers,
@@ -164,7 +175,10 @@ export async function getConversationMessages(conversationId, userId, { cursor, 
   await assertConversationMember(conversationId, userId);
 
   const messages = await prisma.message.findMany({
-    where: { conversationId },
+    where: {
+      conversationId,
+      OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }],
+    },
     take: limit + 1,
     ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
     orderBy: { createdAt: 'desc' },
@@ -177,6 +191,9 @@ export async function getConversationMessages(conversationId, userId, { cursor, 
       iv: true,
       senderEphKey: true,
       status: true,
+      replyToId: true,
+      isStarred: true,
+      editedAt: true,
       isDeleted: true,
       expiresAt: true,
       createdAt: true,
@@ -199,6 +216,15 @@ export async function getConversationMessages(conversationId, userId, { cursor, 
 export async function createEncryptedMessage(conversationId, senderId, payload) {
   await assertConversationMember(conversationId, senderId);
   const now = new Date();
+  const conv = await prisma.conversation.findUnique({
+    where: { id: conversationId },
+    select: { disappearAfterSec: true },
+  });
+  const computedExpiresAt = payload.expiresAt
+    ? new Date(payload.expiresAt)
+    : conv?.disappearAfterSec > 0
+    ? new Date(now.getTime() + conv.disappearAfterSec * 1000)
+    : null;
 
   const [message] = await prisma.$transaction([
     prisma.message.create({
@@ -209,7 +235,8 @@ export async function createEncryptedMessage(conversationId, senderId, payload) 
         ciphertext: payload.ciphertext,
         iv: payload.iv,
         senderEphKey: payload.senderEphKey ?? null,
-        expiresAt: payload.expiresAt ? new Date(payload.expiresAt) : null,
+        replyToId: payload.replyToId ?? null,
+        expiresAt: computedExpiresAt,
       },
     }),
     prisma.conversation.update({
@@ -375,6 +402,175 @@ export async function toggleMessageReaction(conversationId, messageId, userId, r
     reactions,
     memberIds: members.map((m) => m.userId),
   };
+}
+
+export async function editMessage(conversationId, messageId, userId, payload) {
+  await assertConversationMember(conversationId, userId);
+
+  const msg = await prisma.message.findFirst({
+    where: { id: messageId, conversationId, isDeleted: false },
+    select: { id: true, senderId: true, createdAt: true },
+  });
+  if (!msg) throw notFound('Message not found');
+  if (msg.senderId !== userId) throw forbidden('You can only edit your own messages');
+  if (Date.now() - msg.createdAt.getTime() > 5 * 60 * 1000) {
+    throw badRequest('Messages can only be edited within 5 minutes');
+  }
+
+  const updated = await prisma.message.update({
+    where: { id: messageId },
+    data: {
+      ciphertext: payload.ciphertext,
+      iv: payload.iv,
+      senderEphKey: payload.senderEphKey ?? null,
+      editedAt: new Date(),
+    },
+    select: {
+      id: true,
+      conversationId: true,
+      ciphertext: true,
+      iv: true,
+      senderEphKey: true,
+      editedAt: true,
+    },
+  });
+
+  const members = await prisma.conversationMember.findMany({
+    where: { conversationId },
+    select: { userId: true },
+  });
+
+  return { message: updated, memberIds: members.map((m) => m.userId) };
+}
+
+export async function toggleStarMessage(conversationId, messageId, userId) {
+  await assertConversationMember(conversationId, userId);
+
+  const msg = await prisma.message.findFirst({
+    where: { id: messageId, conversationId, isDeleted: false },
+    select: { id: true, isStarred: true },
+  });
+  if (!msg) throw notFound('Message not found');
+
+  const updated = await prisma.message.update({
+    where: { id: messageId },
+    data: { isStarred: !msg.isStarred },
+    select: { id: true, conversationId: true, isStarred: true },
+  });
+
+  const members = await prisma.conversationMember.findMany({
+    where: { conversationId },
+    select: { userId: true },
+  });
+
+  return { ...updated, memberIds: members.map((m) => m.userId) };
+}
+
+export async function updatePinnedMessage(conversationId, userId, messageId) {
+  await assertConversationMember(conversationId, userId);
+
+  await prisma.conversation.update({
+    where: { id: conversationId },
+    data: { pinnedMessageId: messageId },
+  });
+
+  const members = await prisma.conversationMember.findMany({
+    where: { conversationId },
+    select: { userId: true },
+  });
+
+  return { conversationId, pinnedMessageId: messageId, memberIds: members.map((m) => m.userId) };
+}
+
+export async function updateConversationSettings(conversationId, userId, payload) {
+  await assertConversationMember(conversationId, userId);
+
+  const convData = {};
+  if (payload.disappearAfterSec !== undefined) convData.disappearAfterSec = payload.disappearAfterSec;
+  if (payload.specialDateTitle !== undefined) convData.specialDateTitle = payload.specialDateTitle;
+  if (payload.specialDateAt !== undefined) {
+    convData.specialDateAt = payload.specialDateAt ? new Date(payload.specialDateAt) : null;
+  }
+  if (payload.quickEmoji !== undefined) convData.quickEmoji = payload.quickEmoji;
+
+  let conv = null;
+  if (Object.keys(convData).length > 0) {
+    conv = await prisma.conversation.update({
+      where: { id: conversationId },
+      data: convData,
+      select: {
+        id: true,
+        disappearAfterSec: true,
+        specialDateTitle: true,
+        specialDateAt: true,
+        quickEmoji: true,
+      },
+    });
+  }
+
+  const memData = {};
+  if (payload.nickname !== undefined) memData.nickname = payload.nickname;
+  if (payload.isArchived !== undefined) memData.isArchived = payload.isArchived;
+
+  let member = null;
+  if (Object.keys(memData).length > 0) {
+    member = await prisma.conversationMember.update({
+      where: { conversationId_userId: { conversationId, userId } },
+      data: memData,
+      select: { nickname: true, isArchived: true },
+    });
+  }
+
+  const members = await prisma.conversationMember.findMany({
+    where: { conversationId },
+    select: { userId: true },
+  });
+
+  return {
+    conversationId,
+    shared: conv,
+    member,
+    memberIds: members.map((m) => m.userId),
+  };
+}
+
+export async function getLoveNotes(conversationId, userId) {
+  await assertConversationMember(conversationId, userId);
+  return prisma.loveNote.findMany({
+    where: { conversationId },
+    orderBy: { createdAt: 'desc' },
+    take: 30,
+  });
+}
+
+export async function upsertLoveNote(conversationId, userId, payload) {
+  await assertConversationMember(conversationId, userId);
+  const dateKey = payload.dateKey || new Date().toISOString().slice(0, 10);
+
+  const note = await prisma.loveNote.upsert({
+    where: {
+      conversationId_dateKey_authorId: {
+        conversationId,
+        dateKey,
+        authorId: userId,
+      },
+    },
+    update: { prompt: payload.prompt, answer: payload.answer },
+    create: {
+      conversationId,
+      dateKey,
+      prompt: payload.prompt,
+      authorId: userId,
+      answer: payload.answer,
+    },
+  });
+
+  const members = await prisma.conversationMember.findMany({
+    where: { conversationId },
+    select: { userId: true },
+  });
+
+  return { note, memberIds: members.map((m) => m.userId) };
 }
 
 export async function updateMessageStatus(messageId, userId, status) {
